@@ -1,13 +1,21 @@
 import { useState, useEffect } from 'react'
-import { getPeople, createPerson, updatePerson, deletePerson } from '../api'
+import { getPeople, createPerson, updatePerson, deletePerson, getRoles } from '../api'
 
-function PersonForm({ initial, onSave, onCancel }) {
+function PersonForm({ initial, availableRoles, onSave, onCancel }) {
   const [name, setName] = useState(initial?.name ?? '')
-  const [rolesInput, setRolesInput] = useState(initial?.roles?.join(', ') ?? '')
+  const [selectedRoles, setSelectedRoles] = useState(new Set(initial?.roles ?? []))
+
+  function toggleRole(roleName) {
+    setSelectedRoles(prev => {
+      const next = new Set(prev)
+      if (next.has(roleName)) next.delete(roleName)
+      else next.add(roleName)
+      return next
+    })
+  }
 
   function handleSave() {
-    const roles = rolesInput.split(',').map(r => r.trim()).filter(Boolean)
-    onSave({ name: name.trim(), roles })
+    onSave({ name: name.trim(), roles: [...selectedRoles] })
   }
 
   return (
@@ -16,18 +24,61 @@ function PersonForm({ initial, onSave, onCancel }) {
         <div className="modal-title">{initial ? 'Edit Person' : 'Add Person'}</div>
         <div className="field">
           <label>Name</label>
-          <input value={name} onChange={e => setName(e.target.value)} placeholder="Full name" />
+          <input
+            value={name}
+            onChange={e => setName(e.target.value)}
+            placeholder="Full name"
+            autoFocus
+          />
         </div>
         <div className="field">
-          <label>Roles (comma-separated)</label>
-          <input
-            value={rolesInput}
-            onChange={e => setRolesInput(e.target.value)}
-            placeholder="e.g. Chef, Head Waiter"
-          />
-          <span style={{ fontSize: 11, color: 'var(--text3)' }}>
-            Must match role names defined in shift types exactly.
-          </span>
+          <label>Roles</label>
+          {availableRoles.length === 0 ? (
+            <span style={{ fontSize: 12, color: 'var(--text3)', marginTop: 4 }}>
+              No roles defined. Go to the Roles tab to add some first.
+            </span>
+          ) : (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 4 }}>
+              {availableRoles.map(r => {
+                const checked = selectedRoles.has(r.name)
+                return (
+                  <label
+                    key={r.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      background: checked ? 'rgba(240,192,64,0.12)' : 'var(--bg3)',
+                      border: `1px solid ${checked ? 'var(--accent)' : 'var(--border)'}`,
+                      borderRadius: 6,
+                      padding: '5px 12px',
+                      cursor: 'pointer',
+                      transition: 'all 0.15s',
+                      userSelect: 'none',
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleRole(r.name)}
+                      style={{ display: 'none' }}
+                    />
+                    <span style={{
+                      fontFamily: 'var(--font-mono)',
+                      fontSize: 12,
+                      color: checked ? 'var(--accent)' : 'var(--text2)',
+                      transition: 'color 0.15s',
+                    }}>
+                      {r.name}
+                    </span>
+                    {checked && (
+                      <span style={{ color: 'var(--accent)', fontSize: 12, lineHeight: 1, fontWeight: 700 }}>✓</span>
+                    )}
+                  </label>
+                )
+              })}
+            </div>
+          )}
         </div>
         <div className="modal-actions">
           <button className="btn btn-ghost" onClick={onCancel}>Cancel</button>
@@ -40,10 +91,13 @@ function PersonForm({ initial, onSave, onCancel }) {
 
 export default function PeoplePage() {
   const [people, setPeople] = useState([])
+  const [roles, setRoles] = useState([])
   const [editing, setEditing] = useState(null)  // null | 'new' | person
 
   async function load() {
-    setPeople(await getPeople())
+    const [p, r] = await Promise.all([getPeople(), getRoles()])
+    setPeople(p)
+    setRoles(r)
   }
 
   useEffect(() => { load() }, [])
@@ -82,6 +136,7 @@ export default function PeoplePage() {
                   <th>#</th>
                   <th>Name</th>
                   <th>Roles</th>
+                  <th>Status</th>
                   <th></th>
                 </tr>
               </thead>
@@ -95,6 +150,19 @@ export default function PeoplePage() {
                         {p.roles.map(r => <span key={r} className="tag">{r}</span>)}
                         {p.roles.length === 0 && <span className="text-muted text-sm">No roles</span>}
                       </div>
+                    </td>
+                    <td>
+                      <span className={`badge ${p.status === 'PRESENT' ? 'badge-ok' : 'badge-err'}`}>
+                        <span
+                          className="dot"
+                          style={{
+                            background: p.status === 'PRESENT' ? 'var(--green)' : 'var(--red)',
+                            width: 6,
+                            height: 6,
+                          }}
+                        />
+                        {p.status}
+                      </span>
                     </td>
                     <td>
                       <div className="flex gap-8">
@@ -113,6 +181,7 @@ export default function PeoplePage() {
       {editing !== null && (
         <PersonForm
           initial={editing === 'new' ? null : editing}
+          availableRoles={roles}
           onSave={handleSave}
           onCancel={() => setEditing(null)}
         />

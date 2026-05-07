@@ -4,6 +4,12 @@ from sqlalchemy.orm import relationship
 from database import Base
 
 
+class Role(Base):
+    __tablename__ = "roles"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String, nullable=False, unique=True)
+
+
 class Config(Base):
     __tablename__ = "config"
     id = Column(Integer, primary_key=True, default=1)

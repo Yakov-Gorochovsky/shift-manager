@@ -7,7 +7,7 @@ from datetime import datetime
 import json
 
 from database import engine, get_db, Base
-from models import Config, ShiftType, Person, Attendance, Shift, Assignment
+from models import Config, ShiftType, Person, Attendance, Shift, Assignment, Role
 from scheduler import generate_shifts, run_auto_assign, validate_manual_assignment
 
 Base.metadata.create_all(bind=engine)
@@ -74,6 +74,16 @@ class AttendanceUpdate(BaseModel):
 class ManualAssignRequest(BaseModel):
     person_id: int
     role: str
+
+
+class RoleCreate(BaseModel):
+    name: str
+
+
+class AttendanceCopyCreate(BaseModel):
+    person_id: int
+    arrival: datetime
+    departure: Optional[datetime] = None
 
 
 # ── Config ─────────────────────────────────────────────────────────────────────
@@ -156,12 +166,52 @@ def delete_shift_type(st_id: int, db: Session = Depends(get_db)):
     return {"ok": True}
 
 
+# ── Roles ─────────────────────────────────────────────────────────────────────
+
+@app.get("/roles")
+def list_roles(db: Session = Depends(get_db)):
+    roles = db.query(Role).order_by(Role.name).all()
+    return [{"id": r.id, "name": r.name} for r in roles]
+
+
+@app.post("/roles")
+def create_role(body: RoleCreate, db: Session = Depends(get_db)):
+    existing = db.query(Role).filter(Role.name == body.name).first()
+    if existing:
+        raise HTTPException(400, f"Role '{body.name}' already exists")
+    r = Role(name=body.name)
+    db.add(r)
+    db.commit()
+    db.refresh(r)
+    return {"id": r.id, "name": r.name}
+
+
+@app.delete("/roles/{role_id}")
+def delete_role(role_id: int, db: Session = Depends(get_db)):
+    r = db.query(Role).get(role_id)
+    if not r:
+        raise HTTPException(404)
+    db.delete(r)
+    db.commit()
+    return {"ok": True}
+
+
 # ── People ─────────────────────────────────────────────────────────────────────
 
 @app.get("/people")
 def list_people(db: Session = Depends(get_db)):
     people = db.query(Person).all()
-    return [{"id": p.id, "name": p.name, "roles": p.roles} for p in people]
+    now = datetime.utcnow()
+    result = []
+    for p in people:
+        open_att = db.query(Attendance).filter(
+            Attendance.person_id == p.id,
+            Attendance.arrival <= now,
+            Attendance.departure == None,
+        ).first()
+        status = "PRESENT" if open_att else "ABSENT"
+        result.append({"id": p.id, "name": p.name, "roles": p.roles, "status": status})
+    return result
 
 
 @app.post("/people")
@@ -238,6 +288,22 @@ def delete_attendance(att_id: int, db: Session = Depends(get_db)):
     db.commit()
     run_auto_assign(db)
     return {"ok": True}
+
+
+@app.post("/attendance/copy/{att_id}")
+def copy_attendance(att_id: int, body: AttendanceCopyCreate, db: Session = Depends(get_db)):
+    source = db.query(Attendance).get(att_id)
+    if not source:
+        raise HTTPException(404, "Source attendance record not found")
+    person = db.query(Person).get(body.person_id)
+    if not person:
+        raise HTTPException(404, "Person not found")
+    r = Attendance(person_id=body.person_id, arrival=body.arrival, departure=body.departure)
+    db.add(r)
+    db.commit()
+    db.refresh(r)
+    run_auto_assign(db)
+    return {"id": r.id, "person_id": r.person_id, "arrival": r.arrival, "departure": r.departure}
 
 
 # ── Schedule ───────────────────────────────────────────────────────────────────

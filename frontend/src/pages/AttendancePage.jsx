@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { getPeople, getAttendance, createAttendance, updateAttendance, deleteAttendance } from '../api'
+import { getPeople, getAttendance, createAttendance, updateAttendance, deleteAttendance, copyAttendance } from '../api'
 import { format } from 'date-fns'
 
 function toLocalInput(dt) {
@@ -7,8 +7,14 @@ function toLocalInput(dt) {
   return format(new Date(dt), "yyyy-MM-dd'T'HH:mm")
 }
 
-function AttendanceForm({ people, initial, onSave, onCancel }) {
-  const [personId, setPersonId] = useState(initial?.person_id ?? (people[0]?.id ?? ''))
+// mode: 'new' | 'edit' | 'copy'
+function AttendanceForm({ people, mode, initial, onSave, onCancel }) {
+  const isEdit = mode === 'edit'
+  const title = mode === 'new' ? 'Add Attendance Record' : mode === 'copy' ? 'Copy Attendance' : 'Edit Attendance'
+
+  const [personId, setPersonId] = useState(
+    initial?.person_id ?? (people[0]?.id ?? '')
+  )
   const [arrival, setArrival] = useState(toLocalInput(initial?.arrival))
   const [departure, setDeparture] = useState(toLocalInput(initial?.departure))
 
@@ -23,26 +29,58 @@ function AttendanceForm({ people, initial, onSave, onCancel }) {
   return (
     <div className="modal-overlay">
       <div className="modal">
-        <div className="modal-title">{initial ? 'Edit Attendance' : 'Add Attendance Record'}</div>
-        {!initial && (
+        <div className="modal-title">{title}</div>
+
+        {/* Person picker: shown on new + copy, hidden (static label) on edit */}
+        {!isEdit ? (
           <div className="field">
             <label>Person</label>
             <select value={personId} onChange={e => setPersonId(e.target.value)}>
               {people.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           </div>
+        ) : (
+          <div className="field">
+            <label>Person</label>
+            <div style={{
+              padding: '7px 10px',
+              background: 'var(--bg3)',
+              border: '1px solid var(--border)',
+              borderRadius: 'var(--radius)',
+              fontFamily: 'var(--font-mono)',
+              fontSize: 13,
+              color: 'var(--text2)',
+            }}>
+              {people.find(p => p.id === initial?.person_id)?.name ?? '—'}
+            </div>
+          </div>
         )}
+
         <div className="field">
           <label>Arrival</label>
-          <input type="datetime-local" value={arrival} onChange={e => setArrival(e.target.value)} />
+          <input
+            type="datetime-local"
+            value={arrival}
+            onChange={e => setArrival(e.target.value)}
+          />
         </div>
         <div className="field">
-          <label>Departure (leave empty if still at work)</label>
-          <input type="datetime-local" value={departure} onChange={e => setDeparture(e.target.value)} />
+          <label>Departure <span style={{ color: 'var(--text3)', fontWeight: 400, textTransform: 'none', letterSpacing: 0 }}>(leave empty if still at work)</span></label>
+          <input
+            type="datetime-local"
+            value={departure}
+            onChange={e => setDeparture(e.target.value)}
+          />
         </div>
         <div className="modal-actions">
           <button className="btn btn-ghost" onClick={onCancel}>Cancel</button>
-          <button className="btn btn-primary" onClick={handleSave} disabled={!arrival}>Save</button>
+          <button
+            className="btn btn-primary"
+            onClick={handleSave}
+            disabled={!arrival}
+          >
+            {mode === 'copy' ? 'Create Copy' : 'Save'}
+          </button>
         </div>
       </div>
     </div>
@@ -52,6 +90,7 @@ function AttendanceForm({ people, initial, onSave, onCancel }) {
 export default function AttendancePage() {
   const [people, setPeople] = useState([])
   const [attendance, setAttendance] = useState([])
+  // editing: null | { mode: 'new' } | { mode: 'edit', rec } | { mode: 'copy', rec }
   const [editing, setEditing] = useState(null)
   const [loading, setLoading] = useState(false)
 
@@ -68,10 +107,12 @@ export default function AttendancePage() {
   async function handleSave(data) {
     setLoading(true)
     try {
-      if (editing === 'new') {
+      if (editing.mode === 'new') {
         await createAttendance(data)
-      } else {
-        await updateAttendance(editing.id, data)
+      } else if (editing.mode === 'edit') {
+        await updateAttendance(editing.rec.id, data)
+      } else if (editing.mode === 'copy') {
+        await copyAttendance(editing.rec.id, data)
       }
       setEditing(null)
       load()
@@ -90,11 +131,24 @@ export default function AttendancePage() {
     return <span className="mono">{format(new Date(dt), 'dd MMM HH:mm')}</span>
   }
 
+  function getStatus(rec) {
+    const now = new Date()
+    const arrived = new Date(rec.arrival)
+    const departed = rec.departure ? new Date(rec.departure) : null
+    if (arrived > now) return 'upcoming'
+    if (!departed) return 'active'
+    return 'left'
+  }
+
   return (
     <div className="page">
       <div className="page-header">
         <span className="page-title">Attendance</span>
-        <button className="btn btn-primary" onClick={() => setEditing('new')} disabled={people.length === 0}>
+        <button
+          className="btn btn-primary"
+          onClick={() => setEditing({ mode: 'new' })}
+          disabled={people.length === 0}
+        >
           + Add Record
         </button>
       </div>
@@ -124,22 +178,48 @@ export default function AttendancePage() {
                 <tbody>
                   {attendance.map(rec => {
                     const person = peopleMap[rec.person_id]
-                    const active = !rec.departure
+                    const status = getStatus(rec)
                     return (
                       <tr key={rec.id}>
                         <td style={{ fontWeight: 600 }}>{person?.name ?? '—'}</td>
                         <td>{fmt(rec.arrival)}</td>
                         <td>{fmt(rec.departure)}</td>
                         <td>
-                          <span className={`badge ${active ? 'badge-ok' : 'badge-warn'}`}>
-                            <span className="dot" style={{ background: active ? 'var(--green)' : 'var(--text3)', width: 6, height: 6 }} />
-                            {active ? 'At work' : 'Left'}
+                          <span className={`badge ${status === 'active' ? 'badge-ok' : status === 'upcoming' ? 'badge-warn' : ''}`}
+                            style={status === 'left' ? { background: 'var(--bg4)', color: 'var(--text3)' } : {}}
+                          >
+                            <span
+                              className="dot"
+                              style={{
+                                background: status === 'active' ? 'var(--green)' : status === 'upcoming' ? 'var(--orange)' : 'var(--text3)',
+                                width: 6,
+                                height: 6,
+                              }}
+                            />
+                            {status === 'active' ? 'At work' : status === 'upcoming' ? 'Upcoming' : 'Left'}
                           </span>
                         </td>
                         <td>
                           <div className="flex gap-8">
-                            <button className="btn btn-ghost btn-sm" onClick={() => setEditing(rec)}>Edit</button>
-                            <button className="btn btn-danger btn-sm" onClick={() => handleDelete(rec.id)}>Del</button>
+                            <button
+                              className="btn btn-ghost btn-sm"
+                              onClick={() => setEditing({ mode: 'edit', rec })}
+                            >
+                              Edit
+                            </button>
+                            <button
+                              className="btn btn-ghost btn-sm"
+                              onClick={() => setEditing({ mode: 'copy', rec })}
+                              title="Copy this record and optionally change person"
+                            >
+                              Copy
+                            </button>
+                            <button
+                              className="btn btn-danger btn-sm"
+                              onClick={() => handleDelete(rec.id)}
+                            >
+                              Del
+                            </button>
                           </div>
                         </td>
                       </tr>
@@ -155,7 +235,8 @@ export default function AttendancePage() {
       {editing !== null && (
         <AttendanceForm
           people={people}
-          initial={editing === 'new' ? null : editing}
+          mode={editing.mode}
+          initial={editing.rec ?? null}
           onSave={handleSave}
           onCancel={() => setEditing(null)}
         />

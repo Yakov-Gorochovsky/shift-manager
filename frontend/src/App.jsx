@@ -3,12 +3,14 @@ import ConfigPage from './pages/ConfigPage'
 import PeoplePage from './pages/PeoplePage'
 import AttendancePage from './pages/AttendancePage'
 import SchedulePage from './pages/SchedulePage'
+import RolesPage from './pages/RolesPage'
 import './index.css'
 
 const TABS = [
   { id: 'schedule', label: 'Schedule' },
   { id: 'attendance', label: 'Attendance' },
   { id: 'people', label: 'People' },
+  { id: 'roles', label: 'Roles' },
   { id: 'config', label: 'Config' },
 ]
 
@@ -38,6 +40,7 @@ export default function App() {
         {tab === 'schedule' && <SchedulePage />}
         {tab === 'attendance' && <AttendancePage />}
         {tab === 'people' && <PeoplePage />}
+        {tab === 'roles' && <RolesPage />}
         {tab === 'config' && <ConfigPage />}
       </main>
     </div>
